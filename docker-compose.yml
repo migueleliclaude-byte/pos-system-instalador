@@ -1,0 +1,64 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pos_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      POSTGRES_DB: ${POSTGRES_DB:-pos_system}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pos_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pos_user} -d ${POSTGRES_DB:-pos_system}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    image: ghcr.io/migueleliclaude-byte/pos-system:${POS_VERSION:-latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-pos_user}:${POSTGRES_PASSWORD:-changeme}@db:5432/${POSTGRES_DB:-pos_system}
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Copia de seguridad automática: un pg_dump comprimido cada BACKUP_INTERVAL_SECONDS
+  # (24h por defecto) en ./backups, conservando los últimos BACKUP_KEEP archivos.
+  db-backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      POSTGRES_USER: ${POSTGRES_USER:-pos_user}
+      POSTGRES_DB: ${POSTGRES_DB:-pos_system}
+      BACKUP_KEEP: ${BACKUP_KEEP:-30}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+    volumes:
+      - ./backups:/backups
+    entrypoint:
+      - sh
+      - -c
+      - |
+        while true; do
+          file="/backups/pos_$$(date +%Y%m%d_%H%M%S).sql.gz"
+          if pg_dump -h db -U "$$POSTGRES_USER" "$$POSTGRES_DB" | gzip > "$$file"; then
+            echo "backup creado: $$file"
+            ls -1t /backups/pos_*.sql.gz 2>/dev/null | tail -n +$$((BACKUP_KEEP + 1)) | xargs -r rm --
+          else
+            echo "ERROR: fallo el backup" >&2
+            rm -f "$$file"
+          fi
+          sleep "$$BACKUP_INTERVAL_SECONDS"
+        done
+
+volumes:
+  pos_db_data:
