@@ -43,7 +43,13 @@ if not exist "%PS_TEMP%" (
     exit /b 1
 )
 
-powershell -NoProfile -ExecutionPolicy Bypass -File "%PS_TEMP%" -OrigenBat "%~dp0"
+rem --- La ruta de %~dp0 termina en '\'. Entre comillas, esa barra final escapa
+rem     la comilla de cierre y PowerShell recibe la ruta con un caracter '"'
+rem     pegado, que Test-Path rechaza. Se quita la barra antes de pasarla. ---
+set "ORIGEN=%~dp0"
+if "%ORIGEN:~-1%"=="\" set "ORIGEN=%ORIGEN:~0,-1%"
+
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS_TEMP%" -OrigenBat "%ORIGEN%"
 del "%PS_TEMP%" >nul 2>&1
 
 echo.
@@ -58,6 +64,10 @@ exit /b
 param([string]$OrigenBat = "")
 
 $ErrorActionPreference = "Stop"
+
+# Copias antiguas del .bat pasaban la ruta con la barra final, que acababa
+# metiendo una comilla dentro del valor. Se limpia por si acaso.
+$OrigenBat = $OrigenBat.Trim().Trim('"').TrimEnd('\')
 
 # De donde se bajan los ARCHIVOS DE INSTALACION cuando el instalador viaja solo
 # (sin la carpeta al lado): son unos 90 KB de configuracion, sin codigo fuente.
@@ -280,7 +290,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0abrir-pos-caja.ps1"
 "@ | Set-Content -LiteralPath $lanzadorBat -Encoding ASCII
 
     # El icono viaja con el proyecto; si el instalador va solo, no pasa nada.
-    $icono = Join-Path $OrigenBat "scripts\pos.ico"
+    $icono = if ($OrigenBat) { Join-Path $OrigenBat "scripts\pos.ico" } else { "" }
     New-AccesoDirecto "Sistema POS" $lanzadorBat $carpetaCaja $icono | Out-Null
 
     Write-Host ""
